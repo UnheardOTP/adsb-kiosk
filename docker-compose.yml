@@ -1,0 +1,10 @@
+services:
+  adsb-kiosk:
+    build: .
+    container_name: adsb-kiosk
+    ports:
+      - "8090:8080"          # host:container. Map: http://localhost:8090   settings: http://localhost:8090/config
+    volumes:
+      - ./data:/data         # config.json lives here
+      - ./app:/app           # live code: page edits show on refresh; server.py edits need `docker compose restart`
+    restart: unless-stopped

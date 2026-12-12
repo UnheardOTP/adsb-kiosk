@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>adsb-kiosk · settings</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg: #111317; --panel: #1a1d23; --panel2: #20242b; --line: #2b3038; --text: #e7e9ee; --muted: #9098a5;
+          --accent: #ffd54a; --accent2: #4fc3f7; --ok: #9ccc65; --err: #ff8a80; --radius: 10px; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+
+  /* ---- top bar ---- */
+  header { position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; gap: 14px; height: 58px; padding: 0 20px;
+           background: rgba(17,19,23,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  header .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  header .brand svg { width: 22px; height: 22px; color: var(--accent); }
+  header .brand small { color: var(--muted); font-weight: 500; }
+  header .sp { flex: 1; }
+  #dirty { display: none; color: var(--accent); font-size: 13px; }
+  #dirty.on { display: inline-flex; align-items: center; gap: 6px; }
+  #dirty.on::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  #msg { color: var(--muted); font-size: 13px; max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #msg.err { color: var(--err); } #msg.ok { color: var(--ok); }
+
+  button, .btn { font: inherit; border-radius: 7px; padding: 7px 14px; border: 1px solid var(--line); background: var(--panel2);
+                 color: var(--text); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { border-color: #3a414c; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 650; }
+  button.primary:disabled { opacity: .45; cursor: default; }
+  button.small { padding: 5px 10px; font-size: 13px; }
+
+  /* ---- layout ---- */
+  .shell { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100% - 58px); }
+  nav { border-right: 1px solid var(--line); padding: 14px 10px; position: sticky; top: 58px; align-self: start; height: calc(100vh - 58px); }
+  nav button { width: 100%; justify-content: flex-start; gap: 11px; border: 0; background: none; padding: 10px 12px; margin-bottom: 2px;
+               color: var(--muted); font-weight: 550; border-radius: 8px; }
+  nav button svg { width: 18px; height: 18px; flex: none; }
+  nav button:hover { background: var(--panel); color: var(--text); }
+  nav button.on { background: var(--panel2); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  nav .foot { position: absolute; bottom: 14px; left: 22px; right: 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  nav .foot kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+  main { padding: 22px 26px 60px; min-width: 0; }
+  .tab { display: none; } .tab.on { display: block; }
+  .tab h2 { margin: 0 0 2px; font-size: 20px; }
+  .tab .lead { margin: 0 0 18px; color: var(--muted); }
+  .cards { columns: 380px; column-gap: 16px; }
+  .tab:not(#tab_map) { max-width: 1260px; }
+  #tab_map { max-width: 1700px; }
+  .split { display: grid; grid-template-columns: minmax(330px, 400px) 1fr; gap: 18px; align-items: start; }
+  .split .cards { columns: 1; }
+  @media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) { .shell { grid-template-columns: 1fr; } nav { position: static; height: auto; display: flex; flex-wrap: wrap; border-right: 0; }
+                              nav button { width: auto; } nav .foot { display: none; } }
+
+  /* ---- cards ---- */
+  .card { break-inside: avoid; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+          margin: 0 0 16px; overflow: hidden; }
+  .card.wide { column-span: all; margin-top: 2px; }
+  /* inline-block keeps each card's bottom margin at the foot of a column, so the full-width card below never butts up against the tallest one */
+  .cards > .card:not(.wide) { display: inline-block; width: 100%; vertical-align: top; }
+  .card > .ch { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  .card > .ch h3 { margin: 0; font-size: 14px; font-weight: 650; flex: 1; }
+  .card > .ch .sub { color: var(--muted); font-size: 12px; font-weight: 400; display: block; margin-top: 1px; }
+  .card > .cb { padding: 6px 14px 10px; }
+  .card.off > .cb { display: none; }
+  .card.off > .ch { border-bottom: 0; }
+  .card.off > .ch h3 { color: var(--muted); }
+
+  .row { display: grid; grid-template-columns: 42% 1fr; align-items: center; gap: 4px 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.04); }
+  .row:first-child { border-top: 0; }
+  .row > label { color: var(--muted); }
+  .row .hint { grid-column: 2; color: #7d8592; font-size: 12px; line-height: 1.35; }
+  .card.wide .row { grid-template-columns: 180px 1fr; }
+  .card.wide .row.wide { grid-template-columns: 1fr; }
+  .row.wide { grid-template-columns: 1fr; }
+  .row.wide .hint { grid-column: 1; }
+  .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row.wide .ctl { display: block; }
+  .ctl .unit { color: var(--muted); font-size: 13px; white-space: nowrap; }
+
+  input[type=text], input[type=number], select {
+    width: 100%; min-width: 0; background: #0e1014; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  input:focus, select:focus { outline: none; border-color: var(--accent2); }
+  input[type=number] { max-width: 150px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=color] { width: 46px; height: 30px; padding: 0 2px; background: #0e1014; border: 1px solid var(--line); border-radius: 6px; }
+  .rangewrap { display: flex; align-items: center; gap: 8px; width: 100%; }
+  .rangewrap output { min-width: 40px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* toggle switch */
+  .switch { position: relative; display: inline-block; width: 38px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .switch span { position: absolute; inset: 0; background: #3a404a; border-radius: 22px; transition: background .15s; cursor: pointer; }
+  .switch span::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::after { transform: translateX(16px); }
+  .switch input:focus-visible + span { box-shadow: 0 0 0 2px var(--accent2); }
+
+  /* editors */
+  .stops .stop { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+  .stops .stop .alt { width: 100px; }
+  .stops .stop span { color: var(--muted); font-size: 12px; }
+  .stops .del, .rules .del { padding: 4px 8px; }
+  .stops .grad { height: 10px; border-radius: 3px; margin: 6px 0 8px; }
+  .stops > button, .rules > button { padding: 5px 10px; font-size: 13px; }
+  .checklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(240px, calc((100% - 28px) / 3)), 1fr)); gap: 6px 14px; padding-top: 2px; }
+  .checklist label { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; color: var(--text); }
+  .checklist input { flex: none; margin-top: 2px; accent-color: var(--accent); }
+  .rules .rule { display: grid; grid-template-columns: 140px 1fr 1fr 44px auto; gap: 6px; margin-bottom: 6px; }
+  .rules .clr, .checklist .sw { padding: 0; border: 1px solid var(--line, #333); border-radius: 4px; background: none; cursor: pointer; }
+  .rules .clr { width: 44px; height: 100%; min-height: 30px; }
+  .checklist .sw { flex: none; width: 22px; height: 18px; margin-top: 0; }
+
+  /* map preview */
+  .preview { position: sticky; top: 76px; }
+  .preview .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+  .preview .bar .sp { flex: 1; }
+  #frame { position: relative; width: 100%; background: #000; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  #pickTicker { position: absolute; top: 0; left: 0; right: 0; background: rgba(10,10,10,.92); color: #888; border-bottom: 1px solid #333;
+                font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-weight: 700; white-space: nowrap; overflow: hidden; padding-left: 12px; }
+  #pick { position: absolute; left: 0; right: 0; bottom: 0; background: #000; }
+  .cross { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none; z-index: 500; }
+  .cross:before, .cross:after { content: ''; position: absolute; background: var(--accent); }
+  .cross:before { left: 12px; top: 0; width: 2px; height: 26px; }
+  .cross:after { top: 12px; left: 0; height: 2px; width: 26px; }
+  .preview .tip { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  code { background: #0e1014; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="-16 -16 32 32" fill="currentColor"><path d="M0,-15 L2,-9 L2,-3 L14,4 L14,7 L2,3 L2,10 L6,13 L6,15 L0,13.5 L-6,15 L-6,13 L-2,10 L-2,3 L-14,7 L-14,4 L-2,-3 L-2,-9 Z"/></svg>
+    adsb-kiosk <small>Settings</small>
+  </div>
+  <span class="sp"></span>
+  <span id="dirty">Unsaved changes</span>
+  <span id="msg"></span>
+  <button type="button" id="reset">Reset to defaults</button>
+  <button type="button" id="save" class="primary" disabled>Save</button>
+  <a class="btn" href="/" target="_blank">Open kiosk &#8599;</a>
+</header>
+<div class="shell">
+  <nav id="nav"><div class="foot">Changes apply to open kiosk screens within a few seconds of saving.<br><kbd>Ctrl</kbd>+<kbd>S</kbd> saves.</div></nav>
+  <main id="tabs"></main>
+</div>
+<template id="previewTpl">
+  <div class="preview">
+    <div class="bar"><span>Live preview at your kiosk&rsquo;s size. The crosshair is the center.</span></div>
+    <div id="frame"><div id="pickTicker">TICKER</div><div id="pick"><div class="cross"></div></div></div>
+    <div class="tip">Covers exactly the area the kiosk shows; it just has less detail because it&rsquo;s smaller.</div>
+  </div>
+</template>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/static/common.js"></script>
+<script>
+var tileOptions = Object.keys(TILE_PRESETS).map(function (k) { return [k, TILE_PRESETS[k].name]; }).concat([['custom', 'Custom URL…']]);
+
+var ICONS = {
+  source:   '<path d="M12 20v-6M8.5 10.5a5 5 0 0 1 7 0M5.6 7.6a9 9 0 0 1 12.8 0M12 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z"/>',
+  map:      '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>',
+  aircraft: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>',
+  ticker:   '<path d="M3 6h18M3 12h18M3 18h12"/>',
+  overlays: '<path d="m12 3 9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/>',
+  alerts:   '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>'
+};
+
+/* The settings, described as data: tabs -> cards -> fields.
+   A card's "master" field becomes the switch in its header; turning it off folds the card away. */
+var TABS = [
+  { id: 'source', title: 'Source', lead: 'Where aircraft data comes from, your screen, and your home location.', cards: [
+    { title: 'Data source', fields: [
+      { key: 'source.type', label: 'Source', type: 'select', options: [
+        ['demo', 'Demo (simulated planes)'], ['pfclient', 'Plane Finder client (pfclient)'], ['readsb', 'readsb / tar1090']] },
+      { key: 'source.url', label: 'URL', type: 'text', placeholder: 'http://192.168.0.107:30053',
+        hint: 'pfclient: http://HOST:30053 · tar1090: http://HOST/tar1090' },
+      { key: 'routes.lookup', label: 'Look up missing routes', type: 'check', hint: 'From adsbdb.com, cached' },
+      { key: 'planes.poll_seconds', label: 'Update every', type: 'number', min: 1, max: 30, step: 1, unit: 's' },
+      { key: 'planes.stale_seconds', label: 'Drop planes after', type: 'number', min: 10, max: 600, step: 5, unit: 's',
+        hint: 'Without a position' }
+    ]},
+    { title: 'Kiosk screen', sub: 'Used to make the map preview match the real display', fields: [
+      { key: 'display.width', label: 'Width', type: 'number', min: 320, max: 7680, step: 1, unit: 'px' },
+      { key: 'display.height', label: 'Height', type: 'number', min: 240, max: 4320, step: 1, unit: 'px' }
+    ]},
+    { title: 'Home location', sub: 'For range rings, distances and the overhead alert', fields: [
+      { key: 'alerts.home_lat', label: 'Latitude', type: 'number', step: 'any', nullable: true, placeholder: 'receiver' },
+      { key: 'alerts.home_lon', label: 'Longitude', type: 'number', step: 'any', nullable: true, placeholder: 'receiver',
+        hint: 'Leave both blank to use the receiver location your source reports' }
+    ]}
+  ]},
+  { id: 'map', title: 'Map', lead: 'Frame the view, pick a style, and add weather.', preview: true, cards: [
+    { title: 'View', sub: 'Drag and scroll the preview, or type exact values', fields: [
+      { key: 'map.center_lat', label: 'Center latitude', type: 'number', step: 'any' },
+      { key: 'map.center_lon', label: 'Center longitude', type: 'number', step: 'any' },
+      { key: 'map.zoom', label: 'Zoom', type: 'number', min: 3, max: 18, step: 'any' },
+      { key: 'map._rx', label: '', type: 'button', text: 'Center on receiver', action: centerOnReceiver }
+    ]},
+    { title: 'Style', fields: [
+      { key: 'map.tiles', label: 'Map style', type: 'select', options: tileOptions },
+      { key: 'map.custom_tile_url', label: 'Tile URL', type: 'text', placeholder: 'https://…/{z}/{x}/{y}.png', showIf: 'map.tiles=custom' },
+      { key: 'map.custom_tile_attribution', label: 'Attribution', type: 'text', showIf: 'map.tiles=custom' },
+      { key: 'map.dim', label: 'Dim map', type: 'range', min: 0, max: 0.9, step: 0.05 },
+      { key: 'map.show_receiver', label: 'Show receiver dot', type: 'check' }
+    ]},
+    { title: 'Night style', sub: 'Switch styles automatically at sunset and sunrise', master: 'daynight.auto', fields: [
+      { key: 'daynight.night_tiles', label: 'Night map style', type: 'select', options: tileOptions.filter(function (o) { return o[0] !== 'custom'; }) },
+      { key: 'daynight.night_dim', label: 'Night dimming', type: 'range', min: 0, max: 0.9, step: 0.05 }
+    ]},
+    { title: 'Weather radar', sub: 'Live precipitation, refreshed every 5 minutes', master: 'weather.enabled', fields: [
+      { key: 'weather.source', label: 'Source', type: 'select', options: [
+        ['nexrad', 'NEXRAD (US only)'], ['rainviewer', 'RainViewer (worldwide, personal use)']] },
+      { key: 'weather.opacity', label: 'Opacity', type: 'range', min: 0.1, max: 1, step: 0.05 }
+    ]}
+  ]},
+  { id: 'aircraft', title: 'Aircraft', lead: 'How planes, labels and trails look and move.', cards: [
+    { title: 'Icons and labels', fields: [
+      { key: 'planes.icon_by_type', label: 'Shape by aircraft type', type: 'check', hint: 'Airliner, wide-body, regional, business jet, turboprop, light, helicopter' },
+      { key: 'planes.icon_size', label: 'Icon size', type: 'number', min: 12, max: 80, step: 1, unit: 'px' },
+      { key: 'planes.labels', label: 'Labels', type: 'check', hint: 'Callsign, altitude and speed' }
+    ]},
+    { title: 'Colors', fields: [
+      { key: 'planes.color_mode', label: 'Color planes by', type: 'select', options: [['altitude', 'Altitude'], ['speed', 'Speed'], ['fixed', 'One color']] },
+      { key: 'planes.fixed_color', label: 'Plane color', type: 'color', showIf: 'planes.color_mode=fixed' },
+      { key: 'planes.alt_stops', label: 'Altitude scale', type: 'stops', showIf: 'planes.color_mode=altitude',
+        unit: 'ft', step: 500, max: 60000, addStep: 5000, defaults: 'alt' },
+      { key: 'planes.speed_stops', label: 'Speed scale', type: 'stops', showIf: 'planes.color_mode=speed',
+        unit: 'kt', step: 10, max: 1000, addStep: 50, defaults: 'speed' },
+      { key: 'planes.ground_color', label: 'On the ground', type: 'color' },
+      { key: 'planes.legend', label: 'Show legend', type: 'check' }
+    ]},
+    { title: 'Trails', master: 'planes.trails', fields: [
+      { key: 'planes.trail_points', label: 'Length', type: 'number', min: 2, max: 500, step: 1, unit: 'points' },
+      { key: 'planes.trail_color_mode', label: 'Color', type: 'select', options: [['plane', 'Same as the plane'], ['fixed', 'One color']] },
+      { key: 'planes.trail_color', label: 'Trail color', type: 'color', showIf: 'planes.trail_color_mode=fixed' },
+      { key: 'planes.trail_gaps', label: 'Mark reception gaps', type: 'check', hint: 'Where the receiver lost the plane and the line is a guess' },
+      { key: 'planes.gap_seconds', label: 'Gap after', type: 'number', min: 5, max: 600, step: 1, unit: 's', showIf: 'planes.trail_gaps=true' },
+      { key: 'planes.gap_color', label: 'Gap color', type: 'color', showIf: 'planes.trail_gaps=true' },
+      { key: 'planes.gap_style', label: 'Gap line', type: 'select', options: [['dashed', 'Dashed'], ['solid', 'Solid']], showIf: 'planes.trail_gaps=true' }
+    ]},
+    { title: 'Smooth motion', sub: 'Glide planes between updates', master: 'motion.smooth', fields: [
+      { key: 'motion.fps', label: 'Frames per second', type: 'number', min: 2, max: 60, step: 1, unit: 'fps', hint: 'Lower uses less CPU; a Pi 3 is happy at 10–15' }
+    ]},
+    { title: 'New planes', sub: 'Pulse a plane when it is first heard', master: 'new_planes.pulse', fields: [
+      { key: 'new_planes.pulse_seconds', label: 'Pulse for', type: 'number', min: 1, max: 60, step: 1, unit: 's' }
+    ]}
+  ]},
+  { id: 'ticker', title: 'Ticker', lead: 'The scrolling bar of recent flights across the top of the screen.', cards: [
+    { title: 'Ticker', master: 'ticker.enabled', fields: [
+      { key: 'ticker.speed', label: 'Scroll speed', type: 'number', min: 20, max: 600, step: 10, unit: 'px/s' },
+      { key: 'ticker.font_size', label: 'Font size', type: 'number', min: 12, max: 60, step: 1, unit: 'px' },
+      { key: 'ticker.max_items', label: 'Planes in the loop', type: 'number', min: 3, max: 60, step: 1, hint: 'Fewer means new planes come round sooner' },
+      { key: 'ticker.new_badge', label: 'NEW tag', type: 'check', hint: 'On a plane’s first pass' },
+      { key: 'ticker.type_names', label: 'Aircraft types', type: 'select', options: [['friendly', 'Names (737-800, CRJ-900)'], ['code', 'Codes (B738, CRJ9)']] },
+      { key: 'ticker.logos', label: 'Airline logos', type: 'check', hint: 'When the airline is known, from the Soaring Symbols collection' }
+    ]}
+  ]},
+  { id: 'overlays', title: 'Overlays', lead: 'Airports, range rings and your receiver’s coverage.', cards: [
+    { title: 'Airports', sub: 'OurAirports data, refreshed monthly', master: 'airports.enabled', fields: [
+      { key: 'airports.large', label: 'Large airports', type: 'check' },
+      { key: 'airports.medium', label: 'Medium airports', type: 'check' },
+      { key: 'airports.small', label: 'Small airfields', type: 'check' },
+      { key: 'airports.heliports', label: 'Heliports', type: 'check' },
+      { key: 'airports.radius_nm', label: 'Within', type: 'number', min: 10, max: 500, step: 5, unit: 'nm', hint: 'Of the map center' },
+      { key: 'airports.runways', label: 'Runways', type: 'check' },
+      { key: 'airports.labels', label: 'Airport codes', type: 'check' },
+      { key: 'airports.traffic', label: 'Traffic counts', type: 'check', hint: '▲ departures and ▼ arrivals among tracked planes' }
+    ]},
+    { title: 'Range rings', sub: 'Around your home location', master: 'rings.enabled', fields: [
+      { key: 'rings.interval_nm', label: 'Ring every', type: 'number', min: 1, max: 200, step: 1, unit: 'nm' },
+      { key: 'rings.count', label: 'Number of rings', type: 'number', min: 1, max: 12, step: 1 },
+      { key: 'rings.color', label: 'Color', type: 'color' }
+    ]},
+    { title: 'Coverage outline', sub: 'Farthest positions your receiver has heard', master: 'rings.coverage', fields: [
+      { key: 'rings.coverage_color', label: 'Color', type: 'color' },
+      { key: 'rings._reset', label: '', type: 'button', text: 'Reset coverage', action: function () {
+        if (!confirm('Forget the coverage outline and start over?')) return;
+        fetch('/api/coverage/reset', { method: 'POST' }).then(function () { msg('Coverage reset.', 'ok'); });
+      } }
+    ]}
+  ]},
+  { id: 'alerts', title: 'Alerts', lead: 'Emergencies, planes passing overhead, and aircraft you want to know about.', cards: [
+    { title: 'Emergency squawks', sub: '7700, 7600, 7500: red icon, banner, front of the ticker', master: 'alerts.emergency', fields: [] },
+    { title: 'Overhead', sub: 'Banner when a plane passes close to home', master: 'alerts.overhead', fields: [
+      { key: 'alerts.overhead_nm', label: 'Within', type: 'number', min: 0.5, max: 50, step: 'any', unit: 'nm' },
+      { key: 'alerts.overhead_ft', label: 'Below', type: 'number', min: 500, max: 60000, step: 500, unit: 'ft' }
+    ]},
+    { title: 'Banners and webhook', fields: [
+      { key: 'alerts.banner_seconds', label: 'Banner shows for', type: 'number', min: 3, max: 120, step: 1, unit: 's' },
+      { key: 'alerts.webhook_url', label: 'Webhook URL', type: 'text', placeholder: 'https://discord.com/api/webhooks/…', hint: 'Optional, Discord-compatible' },
+      { key: 'alerts.webhook_events', label: 'Post', type: 'checklist',
+        options: [['emergency', 'Emergency squawks'], ['watchlist', 'Watchlist sightings'], ['overhead', 'Overhead planes']] }
+    ]},
+    { title: 'Watchlist', sub: 'Matching planes get a halo, a ★ and a banner', master: 'watchlist.enabled', wide: true, fields: [
+      { key: 'watchlist.banner', label: 'Banner when one appears', type: 'check', hint: 'Shown once per plane, for as long as set under Banners' },
+      { key: 'watchlist.color', label: 'Default color', type: 'color', hint: 'For new custom entries' },
+      { key: 'watchlist.presets', label: 'Presets', type: 'checklist', optionsUrl: '/api/watchlist_presets', colorsKey: 'watchlist.colors',
+        hint: 'Click a swatch to change that entry’s color' },
+      { key: 'watchlist.custom', label: 'Your entries', type: 'rules', hint: 'Use * as a wildcard, e.g. callsign DAL1* or type B74*' }
+    ]}
+  ]}
+];
+
+/* editable list of [altitude ft, color] stops, with a live gradient preview */
+function makeStopsEditor(f) {
+  var fallback = f.defaults === 'speed' ? DEFAULT_SPEED_STOPS : DEFAULT_ALT_STOPS;
+  var box = document.createElement('div');
+  box.className = 'stops';
+  var list = document.createElement('div'), bar = document.createElement('div'), add = document.createElement('button');
+  bar.className = 'grad'; add.type = 'button'; add.textContent = '+ Add ' + (f.unit === 'kt' ? 'speed' : 'altitude');
+  box.appendChild(list); box.appendChild(bar); box.appendChild(add);
+  function row(alt, col) {
+    var r = document.createElement('div'); r.className = 'stop';
+    r.innerHTML = '<input type="number" min="0" max="' + f.max + '" step="' + f.step + '" class="alt"><span>' + f.unit + '</span>' +
+                  '<input type="color" class="col"><button type="button" class="del" title="Remove">\u2715</button>';
+    r.querySelector('.alt').value = alt; r.querySelector('.col').value = col;
+    r.querySelector('.del').addEventListener('click', function () {
+      if (list.children.length > 2) { r.remove(); refresh(); box.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    list.appendChild(r);
+  }
+  function refresh() { bar.style.background = gradientCSS(sortedStops(box.getValue(), fallback)); }
+  box.getValue = function () {
+    return Array.prototype.map.call(list.children, function (r) {
+      return [Number(r.querySelector('.alt').value) || 0, r.querySelector('.col').value];
+    }).sort(function (a, b) { return a[0] - b[0]; });
+  };
+  box.setValue = function (v) {
+    list.innerHTML = '';
+    sortedStops(v, fallback).forEach(function (s) { row(s[0], s[1]); });
+    refresh();
+  };
+  add.addEventListener('click', function () {
+    var v = box.getValue(), last = v[v.length - 1] || [0, '#ffffff'];
+    row(last[0] + f.addStep, last[1]); refresh();
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  box.addEventListener('input', refresh);
+  box.type = 'stops';
+  return box;
+}
+
+/* list of checkboxes; value is an array of the ticked ids */
+function makeChecklist(f) {
+  var box = document.createElement('div'), pending = null;
+  box.className = 'checklist';
+  var defaults = {}, colorsPending = null;
+  function build(options) {
+    box.innerHTML = '';
+    options.forEach(function (o) {
+      var lab = document.createElement('label');
+      lab.innerHTML = '<input type="checkbox" value="' + esc(o[0]) + '"> ' +
+        (f.colorsKey ? '<input type="color" class="sw" data-id="' + esc(o[0]) + '" value="' + esc(o[2] || '#ff4fd8') + '" title="Color for this entry">' : '') +
+        '<span>' + esc(o[1]) + '</span>';
+      defaults[o[0]] = o[2];
+      box.appendChild(lab);
+    });
+    if (pending) box.setValue(pending);
+    if (colorsPending) box.colors.setValue(colorsPending);
+  }
+  /* the swatches are a second setting (preset id -> color), kept only where it differs from the preset's own */
+  box.colors = {
+    _field: { key: f.colorsKey, type: 'colors' },
+    getValue: function () {
+      if (!box.querySelector('.sw')) return colorsPending || {};
+      var out = {};
+      box.querySelectorAll('.sw').forEach(function (i) { if (i.value.toLowerCase() !== (defaults[i.dataset.id] || '').toLowerCase()) out[i.dataset.id] = i.value; });
+      return out;
+    },
+    setValue: function (v) {
+      colorsPending = v || {};
+      box.querySelectorAll('.sw').forEach(function (i) { i.value = colorsPending[i.dataset.id] || defaults[i.dataset.id] || '#ff4fd8'; });
+    }
+  };
+  box.getValue = function () {
+    if (!box.querySelector('input')) return pending || [];
+    return Array.prototype.filter.call(box.querySelectorAll('input[type=checkbox]'), function (i) { return i.checked; })
+      .map(function (i) { return i.value; });
+  };
+  box.setValue = function (v) {
+    pending = v || [];
+    box.querySelectorAll('input[type=checkbox]').forEach(function (i) { i.checked = pending.indexOf(i.value) >= 0; });
+  };
+  if (f.optionsUrl) getJSON(f.optionsUrl).then(function (list) { build(list.map(function (p) { return [p.id, p.name, p.color]; })); });
+  else build(f.options);
+  return box;
+}
+
+/* custom watchlist entries: field + pattern + label */
+function makeRulesEditor(f) {
+  var box = document.createElement('div'), list = document.createElement('div'), add = document.createElement('button');
+  box.className = 'rules'; add.type = 'button'; add.textContent = '+ Add entry';
+  box.appendChild(list); box.appendChild(add);
+  var FIELDS = [['callsign', 'Callsign'], ['type', 'Type code'], ['reg', 'Registration'], ['hex', 'Hex (ICAO)']];
+  function row(r) {
+    var d = document.createElement('div'); d.className = 'rule';
+    d.innerHTML = '<select class="fld">' + FIELDS.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') +
+      '</select><input type="text" class="val" placeholder="e.g. N12345 or DAL1*"><input type="text" class="lbl" placeholder="Label (optional)">' +
+      '<input type="color" class="clr" title="Color for this entry">' +
+      '<button type="button" class="del" title="Remove">✕</button>';
+    d.querySelector('.fld').value = r.field || 'callsign';
+    d.querySelector('.val').value = r.value || '';
+    d.querySelector('.lbl').value = r.label || '';
+    d.querySelector('.clr').value = r.color || (inputs['watchlist.color'] && inputs['watchlist.color'].value) || '#ff4fd8';
+    d.querySelector('.del').addEventListener('click', function () { d.remove(); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    list.appendChild(d);
+  }
+  box.getValue = function () {
+    return Array.prototype.map.call(list.children, function (d) {
+      return { field: d.querySelector('.fld').value, value: d.querySelector('.val').value.trim(), label: d.querySelector('.lbl').value.trim(),
+               color: d.querySelector('.clr').value };
+    }).filter(function (r) { return r.value; });
+  };
+  box.setValue = function (v) { list.innerHTML = ''; (v || []).forEach(row); };
+  add.addEventListener('click', function () { row({}); });
+  return box;
+}
+
+var cfg, pick, tiles, inputs = {}, savedJSON = '', currentTab = null;
+
+function getPath(o, path) { return path.split('.').reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
+function setPath(o, path, v) {
+  var ks = path.split('.'), last = ks.pop();
+  ks.reduce(function (a, k) { return a[k] = a[k] || {}; }, o)[last] = v;
+}
+
+function makeSwitch(id) {
+  var wrap = document.createElement('label'), el = document.createElement('input');
+  wrap.className = 'switch'; el.type = 'checkbox'; el.id = id;
+  wrap.appendChild(el); wrap.appendChild(document.createElement('span'));
+  return { wrap: wrap, input: el };
+}
+
+function makeField(f) {
+  var row = document.createElement('div'), id = 'f_' + f.key.replace(/\./g, '_'), el, ctl = document.createElement('div');
+  row.className = 'row';
+  ctl.className = 'ctl';
+  row.innerHTML = '<label for="' + id + '">' + esc(f.label) + '</label>';
+  if (f.type === 'select') {
+    el = document.createElement('select');
+    f.options.forEach(function (o) { el.add(new Option(o[1], o[0])); });
+    ctl.appendChild(el);
+  } else if (f.type === 'range') {
+    var wrap = document.createElement('div'), out = document.createElement('output');
+    wrap.className = 'rangewrap';
+    el = document.createElement('input'); el.type = 'range';
+    el.addEventListener('input', function () { out.textContent = Math.round(el.value * 100) + '%'; });
+    wrap.appendChild(el); wrap.appendChild(out); ctl.appendChild(wrap);
+    el._out = out;
+  } else if (f.type === 'check') {
+    var sw = makeSwitch(id);
+    el = sw.input; ctl.appendChild(sw.wrap);
+  } else if (f.type === 'stops') {
+    el = makeStopsEditor(f); ctl.appendChild(el); row.classList.add('wide');
+  } else if (f.type === 'checklist') {
+    el = makeChecklist(f); ctl.appendChild(el); row.classList.add('wide');
+    if (f.colorsKey) inputs[f.colorsKey] = el.colors;
+  } else if (f.type === 'rules') {
+    el = makeRulesEditor(f); ctl.appendChild(el); row.classList.add('wide');
+  } else if (f.type === 'button') {
+    el = document.createElement('button');
+    el.type = 'button'; el.textContent = f.text; el.className = 'small';
+    el.addEventListener('click', f.action);
+    ctl.appendChild(el);
+  } else {
+    el = document.createElement('input');
+    el.type = f.type;
+    if (f.placeholder) el.placeholder = f.placeholder;
+    ctl.appendChild(el);
+  }
+  if (f.unit && f.type !== 'stops') { var u = document.createElement('span'); u.className = 'unit'; u.textContent = f.unit; ctl.appendChild(u); }
+  ['min', 'max', 'step'].forEach(function (a) { if (f[a] != null && el.tagName === 'INPUT') el[a] = f[a]; });
+  if (el.id !== id) el.id = id;
+  el._field = f;
+  row.appendChild(ctl);
+  if (f.hint) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = f.hint; row.appendChild(h); }
+  if (f.showIf) row.dataset.showIf = f.showIf;
+  inputs[f.key] = el;
+  return row;
+}
+
+function buildForm() {
+  var nav = document.getElementById('nav'), main = document.getElementById('tabs');
+  TABS.forEach(function (t) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.dataset.tab = t.id;
+    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+                  ICONS[t.id] + '</svg>' + esc(t.title);
+    b.addEventListener('click', function () { showTab(t.id); });
+    nav.insertBefore(b, nav.querySelector('.foot'));
+
+    var sec = document.createElement('section');
+    sec.className = 'tab'; sec.id = 'tab_' + t.id;
+    sec.innerHTML = '<h2>' + esc(t.title) + '</h2><p class="lead">' + esc(t.lead) + '</p>';
+    var cards = document.createElement('div');
+    cards.className = 'cards';
+    t.cards.forEach(function (c) {
+      var card = document.createElement('div'), head = document.createElement('div'), body = document.createElement('div');
+      card.className = 'card' + (c.wide ? ' wide' : '');
+      head.className = 'ch'; body.className = 'cb';
+      head.innerHTML = '<h3>' + esc(c.title) + (c.sub ? '<span class="sub">' + esc(c.sub) + '</span>' : '') + '</h3>';
+      if (c.master) {
+        var sw = makeSwitch('f_' + c.master.replace(/\./g, '_'));
+        sw.input._field = { key: c.master, type: 'check', master: true };
+        sw.input._card = card;
+        inputs[c.master] = sw.input;
+        head.appendChild(sw.wrap);
+      }
+      c.fields.forEach(function (f) { body.appendChild(makeField(f)); });
+      card.appendChild(head);
+      if (c.fields.length) card.appendChild(body);
+      cards.appendChild(card);
+    });
+    if (t.preview) {
+      var split = document.createElement('div');
+      split.className = 'split';
+      split.appendChild(cards);
+      split.appendChild(document.getElementById('previewTpl').content.cloneNode(true));
+      sec.appendChild(split);
+    } else {
+      sec.appendChild(cards);
+    }
+    main.appendChild(sec);
+  });
+
+  var form = main;
+  form.addEventListener('input', onFormChange);
+  form.addEventListener('change', onFormChange);
+  document.getElementById('save').addEventListener('click', save);
+  document.addEventListener('keydown', function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); save(); }
+  });
+  document.getElementById('reset').addEventListener('click', function () {
+    if (!confirm('Reset every setting to its default? (Nothing is saved until you press Save.)')) return;
+    getJSON('/api/defaults').then(function (d) { fill(d); onFormChange(); msg('Defaults loaded — press Save to keep them.'); });
+  });
+  window.addEventListener('beforeunload', function (ev) { if (isDirty()) { ev.preventDefault(); ev.returnValue = ''; } });
+  window.addEventListener('hashchange', function () { showTab(location.hash.slice(1)); });
+}
+
+function showTab(id) {
+  if (!TABS.some(function (t) { return t.id === id; })) id = TABS[0].id;
+  currentTab = id;
+  document.querySelectorAll('.tab').forEach(function (s) { s.classList.toggle('on', s.id === 'tab_' + id); });
+  document.querySelectorAll('nav button[data-tab]').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === id); });
+  if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
+  if (id === 'map') {               /* the preview map needs to be visible to size itself */
+    layoutStage();
+    if (!pick && cfg) initPicker(); else if (pick) pick.invalidateSize({ pan: false });
+  }
+}
+
+function fill(c) {
+  Object.keys(inputs).forEach(function (k) {
+    var el = inputs[k], f = el._field, v = getPath(c, k);
+    if (f.type === 'button') return;
+    if (el.setValue) { el.setValue(v); return; }
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v;
+    if (el._out) el._out.textContent = Math.round(el.value * 100) + '%';
+  });
+  applyShowIf();
+}
+
+function readForm() {
+  var out = {};
+  Object.keys(inputs).forEach(function (k) {
+    var el = inputs[k], f = el._field, v;
+    if (f.type === 'button') return;
+    if (el.getValue) v = el.getValue();
+    else if (f.type === 'check') v = el.checked;
+    else if (f.type === 'number' || f.type === 'range') v = el.value === '' ? null : Number(el.value);
+    else v = el.value.trim();
+    if (v !== null || f.nullable) setPath(out, k, v);
+  });
+  return out;
+}
+
+function applyShowIf() {
+  document.querySelectorAll('[data-show-if]').forEach(function (row) {
+    var parts = row.dataset.showIf.split('=');
+    var src = inputs[parts[0]], val = src.type === 'checkbox' ? String(src.checked) : src.value;
+    row.style.display = val === parts[1] ? '' : 'none';
+  });
+  Object.keys(inputs).forEach(function (k) {
+    var el = inputs[k];
+    if (el._card) el._card.classList.toggle('off', !el.checked);
+  });
+}
+
+function isDirty() { return savedJSON && JSON.stringify(readForm()) !== savedJSON; }
+function updateDirty() {
+  var d = isDirty();
+  document.getElementById('dirty').classList.toggle('on', !!d);
+  document.getElementById('save').disabled = !d;
+}
+
+function msg(text, cls) { var m = document.getElementById('msg'); m.textContent = text || ''; m.className = cls || ''; }
+
+/* ---------- preview map ----------
+   The preview is smaller than the kiosk screen. Rather than scaling the page (blurry, seams), the preview
+   map runs at a lower zoom: a map that is `scale` times narrower shows the same area at
+   zoom + log2(scale). kioskZoom is the real setting; the preview converts back and forth. */
+var scale = 1, kioskZoom = null, syncingFromMap = false;
+function zoomOffset() { return Math.log(scale) / Math.LN2; }
+
+function layoutStage() {
+  var frame = document.getElementById('frame');
+  if (!frame || !frame.clientWidth) return;          /* map tab not visible */
+  var c = readForm(), w = c.display.width || 1920, h = c.display.height || 1080;
+  var tickerH = c.ticker.enabled ? Math.round(c.ticker.font_size * 1.9) : 0;
+  scale = frame.clientWidth / w;
+  frame.style.height = Math.round(h * scale) + 'px';
+  var t = document.getElementById('pickTicker');
+  t.style.display = tickerH ? 'block' : 'none';
+  t.style.height = (tickerH * scale) + 'px';
+  t.style.lineHeight = (tickerH * scale) + 'px';
+  t.style.fontSize = Math.max(c.ticker.font_size * scale, 8) + 'px';
+  document.getElementById('pick').style.top = (tickerH * scale) + 'px';
+  if (pick) {
+    pick.invalidateSize({ pan: false });
+    if (kioskZoom != null) pick.setZoom(kioskZoom + zoomOffset(), { animate: false });
+  }
+}
+
+function onFormChange(ev) {
+  applyShowIf();
+  updateDirty();
+  var c = readForm(), t = ev && ev.target;
+  if (pick) addDimLayer(pick, c.map.dim);
+  if (t && t._field && /^(display|ticker)\./.test(t._field.key)) layoutStage();
+  if (!pick) return;
+  if (t && (t === inputs['map.tiles'] || t === inputs['map.custom_tile_url'])) setTiles(c.map);
+  if (!syncingFromMap && t && t._field && /^map\.(center_lat|center_lon|zoom)$/.test(t._field.key)) {
+    if (c.map.center_lat != null && c.map.center_lon != null && c.map.zoom != null) {
+      kioskZoom = c.map.zoom;
+      pick.setView([c.map.center_lat, c.map.center_lon], kioskZoom + zoomOffset(), { animate: false });
+    }
+  }
+}
+
+function setTiles(m) {
+  if (tiles) pick.removeLayer(tiles);
+  tiles = addBaseMap(pick, m);
+}
+
+function initPicker() {
+  var m = readForm().map;
+  kioskZoom = m.zoom;
+  pick = L.map('pick', { zoomControl: true, zoomSnap: 0, zoomDelta: 0.25, wheelPxPerZoomLevel: 120, attributionControl: true })
+    .setView([m.center_lat, m.center_lon], kioskZoom + zoomOffset());
+  pick.attributionControl.setPrefix(false);
+  setTiles(m);
+  addDimLayer(pick, m.dim);
+  pick.on('moveend', function () {
+    var c = pick.getCenter();
+    kioskZoom = Math.round((pick.getZoom() - zoomOffset()) * 100) / 100;
+    syncingFromMap = true;
+    inputs['map.center_lat'].value = c.lat.toFixed(4);
+    inputs['map.center_lon'].value = c.lng.toFixed(4);
+    inputs['map.zoom'].value = kioskZoom;
+    syncingFromMap = false;
+    updateDirty();
+  });
+}
+
+function centerOnReceiver() {
+  getJSON('/api/aircraft').then(function (d) {
+    var r = d.home || d.receiver;
+    if (r && pick) pick.setView([r.lat, r.lon], pick.getZoom());
+    else msg('The source has not reported a receiver location yet (save the source settings first).', 'err');
+  });
+}
+
+function save() {
+  if (document.getElementById('save').disabled && !isDirty()) return;
+  msg('Saving…');
+  fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readForm()) })
+    .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+    .then(function (c) {
+      cfg = c;
+      savedJSON = JSON.stringify(readForm());
+      updateDirty();
+      msg('Saved — kiosk screens will update within a few seconds.', 'ok');
+      return getJSON('/api/aircraft');
+    })
+    .then(function (d) {
+      if (d.error) msg('Saved, but the source reports: ' + d.error, 'err');
+      else msg('Saved · ' + d.aircraft.length + ' aircraft from the source', 'ok');
+    })
+    .catch(function (e) { msg('Save failed: ' + e.message, 'err'); });
+}
+
+buildForm();
+getJSON('/api/config').then(function (c) {
+  cfg = c;
+  fill(c);
+  savedJSON = JSON.stringify(readForm());
+  updateDirty();
+  showTab(location.hash.slice(1));
+  /* checklists that load their options later shouldn't count as unsaved changes */
+  setTimeout(function () { savedJSON = JSON.stringify(readForm()); updateDirty(); }, 1500);
+});
+window.addEventListener('resize', layoutStage);
+</script>
+</body>
+</html>
